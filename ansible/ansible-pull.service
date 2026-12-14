@@ -1,0 +1,8 @@
+[Unit]
+Description=GitOps auto-converge QuickNotes via ansible-pull
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ansible-pull -U https://github.com/novikhasiregar/DevOps-Intro.git -C feature/lab7 -d /opt/devops-intro-pull -i /opt/devops-intro-pull/ansible/local-inventory.ini ansible/playbook.yaml
