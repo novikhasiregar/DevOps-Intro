@@ -52,3 +52,128 @@ vika@vika-DevopsLab:~/DevOps-Intro/app$ docker inspect quicknotes:lab6 | jq '.[0
     "/quicknotes"
   ]
 }
+
+## Task 2 — Compose + Healthcheck + Persistent Volume
+### 2.1 Compose.yaml
+services:
+  quicknotes:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    image: quicknotes:lab6
+    container_name: quicknotes
+    ports:
+      - "8080:8080"
+    environment:
+      ADDR: ":8080"
+      DATA_PATH: "/data/notes.json"
+      SEED_PATH: ""
+    volumes:
+      - quicknotes-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  quicknotes-data:
+
+### 2.2 Step Persistence Test Output
+
+# 1. Create note and verify it exists
+$ curl -s -X POST -H 'Content-Type: application/json' -d '{"title":"durable","body":"survive a restart"}' http://localhost:8080/notes
+{"id":1,"title":"durable","body":"survive a restart","created_at":"2026-12-14T03:20:10Z"}
+$ curl -s http://localhost:8080/notes | grep durable
+[{"id":1,"title":"durable","body":"survive a restart","created_at":"2026-12-14T03:20:10Z"}]
+
+# 2. Stop and remove container WITHOUT removing volumes (`docker compose down`) -> data persists
+$ docker compose down && docker compose up -d && sleep 3
+$ curl -s http://localhost:8080/notes | grep durable
+[{"id":1,"title":"durable","body":"survive a restart","created_at":"2026-12-14T03:20:10Z"}]
+
+# 3. Stop and remove container WITH volumes (`docker compose down -v`) -> data destroyed
+$ docker compose down -v && docker compose up -d && sleep 3
+$ curl -s http://localhost:8080/notes
+[]
+
+
+## Bonus Task — The 6 Security Defaults
+
+### Hardened Service Snippet (compose.yaml)
+services:
+  quicknotes:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    image: quicknotes:lab6
+    container_name: quicknotes
+    ports:
+      - "8080:8080"
+    environment:
+      ADDR: ":8080"
+      DATA_PATH: "/data/notes.json"
+      SEED_PATH: ""
+    volumes:
+      - quicknotes-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+### Enforcement Verification Outputs
+# 1. Non-root user enforced
+docker inspect quicknotes:lab6 --format '{{ .Config.User }}'
+nonroot:nonroot 
+
+# 2. No shell available in runtime image
+docker compose exec quicknotes sh 2>&1 || true
+OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH: unknown
+
+# 3. All Linux capabilities dropped
+docker inspect quicknotes --format '{{ .HostConfig.CapDrop }}'
+[ALL]
+
+# 4. Read-only root filesystem enforced
+docker inspect quicknotes --format '{{ .HostConfig.ReadonlyRootfs }}'
+true
+
+docker compose exec quicknotes touch /etc/test 2>&1 || true
+OCI runtime exec failed: exec failed: unable to start container process: exec: "touch": executable file not found in $PATH: unknown
+
+# 5. no-new-privileges security option enabled
+docker inspect quicknotes --format '{{ .HostConfig.SecurityOpt }}'
+[no-new-privileges:true]
+
+### Trivy Vulnerability Scan Output
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  aquasec/trivy:0.59.1 image --severity HIGH,CRITICAL --no-progress \
+  quicknotes:lab
+  
+quicknotes:lab6 (debian 13.8)
+=============================
+Total: 0 (HIGH: 0, CRITICAL: 0)
+
+
+healthcheck (gobinary)
+======================
+Total: 26 (HIGH: 25, CRITICAL: 1)
